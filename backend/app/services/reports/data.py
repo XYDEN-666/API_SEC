@@ -7,6 +7,7 @@ This guarantees the three formats describe the same scan content.
 """
 
 from dataclasses import dataclass, field
+import json
 from datetime import datetime, timezone
 
 from sqlalchemy import select
@@ -105,12 +106,46 @@ class ReportMetadataData:
 
 
 @dataclass(frozen=True)
+class ReportCheckData:
+    scanner: str
+    endpoint: str
+    status: str
+    reason: str | None = None
+
+
+@dataclass(frozen=True)
+class ReportCoverageData:
+    checks: list[ReportCheckData] = field(default_factory=list)
+
+    @property
+    def total(self):
+        return len(self.checks)
+
+    @property
+    def completed(self):
+        return sum(c.status == "completed" for c in self.checks)
+
+    @property
+    def skipped(self):
+        return sum(c.status == "skipped" for c in self.checks)
+
+    @property
+    def errors(self):
+        return sum(c.status == "error" for c in self.checks)
+
+    @property
+    def unknown(self):
+        return sum(c.status == "unknown" for c in self.checks)
+
+
+@dataclass(frozen=True)
 class ReportData:
     """Everything the report formats need."""
 
     metadata: ReportMetadataData
     summary: ReportSummaryData
     findings: list[ReportFindingData] = field(default_factory=list)
+    coverage: ReportCoverageData = field(default_factory=ReportCoverageData)
 
 
 async def build_report_data(session: AsyncSession, scan_id: int) -> ReportData:
@@ -141,17 +176,28 @@ async def build_report_data(session: AsyncSession, scan_id: int) -> ReportData:
         )
     ).all()
 
-    evidence_ids = {
-        row.evidence_id for row in rows if row.evidence_id is not None
-    }
     evidence_rows = (
         await session.scalars(
-            select(Evidence).where(Evidence.id.in_(evidence_ids))
+            select(Evidence).where(Evidence.scan_id == scan_id).order_by(Evidence.id)
         )
-        if evidence_ids
-        else []
-    )
+    ).all()
     evidence_by_id = {row.id: row for row in evidence_rows}
+    checks = []
+    for row in evidence_rows:
+        try:
+            payload = json.loads(row.response_data or "{}")
+        except (ValueError, TypeError):
+            payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+        status = payload.get("status", "error" if payload.get("error") else "unknown")
+        if status not in {"completed", "skipped", "error"}:
+            status = "unknown"
+        checks.append(ReportCheckData(
+            scanner=row.scanner_name, endpoint=row.request_data or "",
+            status=status,
+            reason=payload.get("reason") or ("Coverage was not recorded for this older scan." if status == "unknown" else None),
+        ))
 
     findings: list[ReportFindingData] = []
     for row in rows:
@@ -219,4 +265,4 @@ async def build_report_data(session: AsyncSession, scan_id: int) -> ReportData:
         generated_at=datetime.now(timezone.utc),
     )
 
-    return ReportData(metadata=metadata, summary=summary, findings=findings)
+    return ReportData(metadata=metadata, summary=summary, findings=findings, coverage=ReportCoverageData(checks))

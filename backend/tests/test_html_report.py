@@ -71,7 +71,8 @@ def test_report_html_renders_empty_scan(client, unique_email) -> None:
     response = client.get(f"/scans/{scan_id}/report.html", headers=_auth(token))
     assert response.status_code == 200
     html = response.text
-    assert "No findings for this scan." in html
+    assert "No findings recorded. Review scan coverage" in html
+    assert "1 completed / 1" in html
     assert "<td><strong>Total</strong></td><td><strong>0</strong></td>" in html
 
 

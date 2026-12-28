@@ -22,6 +22,7 @@ from app.models import Endpoint, Project, Target, User
 from app.routers.projects import get_owned_project
 from app.schemas.endpoint import EndpointResponse
 from app.schemas.target import TargetCreate, TargetResponse, TargetUpdate
+from app.scanners.assessment import validate_assessment
 
 router = APIRouter(tags=["targets"])
 
@@ -227,12 +228,23 @@ def _extract_endpoints(spec: dict) -> list[dict]:
                 if isinstance(operation.get("parameters"), list)
                 else []
             )
-            merged = _merge_parameters(path_parameters, operation_parameters)
+            merged = _merge_parameters(operation_parameters, path_parameters)
+            assessment = operation.get("x-apishield", {})
+            if not isinstance(assessment, dict):
+                raise HTTPException(status_code=400, detail="Operation x-apishield must be an object")
+            assessment = dict(assessment)
+            if operation.get("deprecated") is True:
+                assessment.setdefault("inventory", {"retired": True})
+            try:
+                validate_assessment(assessment)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from None
             endpoints.append(
                 {
                     "path": path,
                     "method": method.upper(),
                     "parameters": merged or None,
+                    "assessment": assessment or None,
                 }
             )
     return endpoints
@@ -272,6 +284,7 @@ async def import_openapi(
                 path=endpoint["path"],
                 method=endpoint["method"],
                 parameters=endpoint["parameters"],
+                assessment=endpoint["assessment"],
             )
         )
     await session.commit()

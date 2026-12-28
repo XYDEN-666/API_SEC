@@ -274,6 +274,11 @@ async function main() {
     await evaluate(hasText("Find API security gaps before someone else does.")),
   );
   await shot("login");
+  check(
+    "sign-in describes current scanner coverage",
+    await evaluate(hasText("13 built-in scanners")) &&
+      await evaluate(hasText("all 10 OWASP API Security categories")),
+  );
 
   await evaluate(`(() => {
     const set = (selector, value) => {
@@ -394,6 +399,10 @@ async function main() {
     "scan findings",
   );
   check("scan results render a summary", await evaluate(hasText("Summary")));
+  check("scan results show coverage counts", await evaluate(hasText("1 completed / 3 checks; 1 skipped; 1 errors; 0 unknown.")));
+  await clickSelector("[...document.querySelectorAll('summary')].find((s) => s.textContent.includes('View check outcomes'))", "coverage details");
+  check("coverage exposes skipped checks and errors", await evaluate(hasText("Configure explicit access expectations.")) && await evaluate(hasText("Target request failed (fixture).")));
+  check("results never claim every scanner passed", !(await evaluate(hasText("Every scanner ran without flagging an issue"))));
   check(
     "findings render with OWASP categories",
     await evaluate(hasText("API1:2023")),
@@ -532,6 +541,10 @@ async function main() {
     "run scan button",
   );
   await waitFor("document.querySelector('.modal .checkbox input') !== null", "scan dialog");
+  await waitFor(
+    "document.querySelector('.modal').textContent.includes('13 scanners') && document.querySelector('.modal').textContent.includes('Assessment configuration')",
+    "scan dialog lists the expanded scanners and policy configuration",
+  );
   const acknowledgedBefore = await evaluate(
     "document.querySelector('.modal button.btn--primary').disabled",
   );

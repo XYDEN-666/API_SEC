@@ -11,10 +11,10 @@ edition.
 
 Injection adjacency for SQLi
 ----------------------------
-Injection (API8:2019) was removed as a standalone category in the 2023
-revision. OWASP's own 2023 series records that injection risks were subsumed
-into **API10:2023 (Unsafe Consumption of APIs)**, so the SQLi scanner maps
-there rather than to a pre-2023 identifier or a made-up out-of-list code.
+Injection (API8:2019) is not a standalone category in the 2023 revision.
+The legacy SQLi mapping is retained for report compatibility, but direct
+SQLi indicators do not establish API10 coverage. The upstream_validation
+scanner separately assesses configured invalid data from an upstream fixture.
 """
 
 OWASP_API_TOP_10_2023: dict[str, str] = {
@@ -30,9 +30,15 @@ OWASP_API_TOP_10_2023: dict[str, str] = {
     "headers": "api8:2023",
     "cors": "api8:2023",
     "http_methods": "api8:2023",
-    # Unsafe Consumption of APIs -- injection (SQLi) is no longer its own
-    # category in the 2023 edition; it was subsumed into API10:2023.
+    # Historical adjacency only; SQLi alone is not an API10 assessment.
     "sqli_indicators": "api10:2023",
+    "property_authorization": "api3:2023",
+    "resource_limits": "api4:2023",
+    "function_authorization": "api5:2023",
+    "business_flows": "api6:2023",
+    "ssrf": "api7:2023",
+    "inventory": "api9:2023",
+    "upstream_validation": "api10:2023",
 }
 
 OWASP_API_TOP_10_2023_LABELS: dict[str, str] = {

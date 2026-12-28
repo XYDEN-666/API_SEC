@@ -15,6 +15,10 @@ from app.scanners.idor_bola import IDORScanner
 from app.services.orchestrator import ScanOrchestrator
 from tests.scanner_harness import run_scanner_against_target
 
+def _rules(allowed="admin", denied="intruder"):
+    return [{"name": "user_id", "in": "path", "example": "1", "x-apishield-access": {allowed: "allow", denied: "deny"}}]
+
+
 PASSWORD = "CorrectHorse42!"
 
 
@@ -59,7 +63,7 @@ def test_replays_one_request_per_identity_and_captures_both(
 
     findings = asyncio.run(
         run_scanner_against_target(
-            scanner, base_url, path="/users/{user_id}"
+            scanner, base_url, path="/users/{user_id}", parameters=_rules("ci-admin", "deploy")
         )
     )
 
@@ -68,12 +72,11 @@ def test_replays_one_request_per_identity_and_captures_both(
     assert [path for path, _ in hits] == ["/users/1", "/users/1"]
     assert {api_key for _, api_key in hits} == {"admin-secret", "other-secret"}
 
-    # Both responses are captured in the finding evidence.
-    assert len(findings) == 1
-    evidence = findings[0].evidence
+    # Correct access enforcement is not a vulnerability.
+    assert findings == []
+    evidence = scanner.evidence_summary
     assert "ci-admin -> 200" in evidence
     assert "deploy -> 403" in evidence
-    assert findings[0].owasp_category == "api1:2023"
 
 
 def test_endpoint_without_object_identifier_is_skipped(
@@ -118,6 +121,8 @@ def test_orchestrator_captures_replays_in_evidence(
                             "in": "path",
                             "required": True,
                             "schema": {"type": "string"},
+                            "example": "1",
+                            "x-apishield-access": {"ci-admin": "allow", "deploy": "deny"},
                         }
                     ],
                     "responses": {"200": {"description": "ok"}},
@@ -162,9 +167,7 @@ def test_orchestrator_captures_replays_in_evidence(
                 result = await ScanOrchestrator([IDORScanner()]).run_scan(
                     target_obj, session
                 )
-                assert len(result.findings) == 1
-                assert "ci-admin -> 200" in result.findings[0].evidence
-                assert "deploy -> 403" in result.findings[0].evidence
+                assert result.findings == []
 
                 scan = await session.get(Scan, result.scan_id)
                 assert scan is not None
@@ -197,7 +200,7 @@ def test_lower_privileged_identity_receives_same_private_object(
 
     findings = asyncio.run(
         run_scanner_against_target(
-            scanner, base_url, path="/users/{user_id}"
+            scanner, base_url, path="/users/{user_id}", parameters=_rules()
         )
     )
 
@@ -221,7 +224,7 @@ def test_properly_isolated_fixture_produces_no_finding(
 
     findings = asyncio.run(
         run_scanner_against_target(
-            scanner, base_url, path="/users/{user_id}"
+            scanner, base_url, path="/users/{user_id}", parameters=_rules()
         )
     )
     assert findings == []
@@ -239,7 +242,7 @@ def test_only_noisy_field_matching_does_not_false_positive(
 
     findings = asyncio.run(
         run_scanner_against_target(
-            scanner, base_url, path="/users/{user_id}"
+            scanner, base_url, path="/users/{user_id}", parameters=_rules()
         )
     )
     assert findings == []
@@ -259,7 +262,7 @@ def test_ignore_list_is_configurable(http_idor_target) -> None:
 
     findings = asyncio.run(
         run_scanner_against_target(
-            scanner, base_url, path="/users/{user_id}"
+            scanner, base_url, path="/users/{user_id}", parameters=_rules()
         )
     )
     assert len(findings) == 1

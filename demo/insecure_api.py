@@ -1,14 +1,14 @@
 """Deliberately insecure API used as a demo scan target for APIShield.
 
 Every weakness in this file is intentional. It exists so that a single scan
-lights up all six built-in scanners at once, with a spread of severities and
+lights up all thirteen built-in scanners, with a spread of severities and
 OWASP categories:
 
 =====================  ==========  ==========================
 Scanner                Severity    OWASP API Top 10 (2023)
 =====================  ==========  ==========================
 headers                medium      API8:2023
-cors                   high        API8:2023
+cors                   low         API8:2023
 http_methods           high/medium API8:2023
 jwt                    high/medium API2:2023
 idor_bola              medium      API1:2023
@@ -35,10 +35,95 @@ import base64
 import json
 
 import jwt
+import httpx
 from fastapi import FastAPI
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 
 app = FastAPI(title="Insecure Demo API", version="1.0.0")
+
+
+def demo_openapi():
+    """Declare the intended access policy for the demo's sample object."""
+    if app.openapi_schema is None:
+        schema = get_openapi(title=app.title, version=app.version, routes=app.routes)
+        parameter = schema["paths"]["/users/{user_id}"]["get"]["parameters"][0]
+        parameter["example"] = "1"
+        parameter["x-apishield-access"] = {"demo-user-a": "allow", "demo-user-b": "deny"}
+        for path, method, policy in ASSESSMENT_POLICIES:
+            schema["paths"][path][method]["x-apishield"] = policy
+        app.openapi_schema = schema
+    return app.openapi_schema
+
+
+app.openapi = demo_openapi
+
+# This fixture is deliberately local-only: it demonstrates a forbidden local
+# fetch without allowing this demo service to become an arbitrary open proxy.
+FIXTURE_URL = "http://127.0.0.1:8765/assessment/fixture"
+FIXTURE_MARKER = "invalid-fixture-value-9f381a"
+ASSESSMENT_POLICIES = [
+    ("/assessment/profile", "get", {"property_authorization": {"identity": "demo-user-b", "forbidden_fields": ["private.ssn"]}}),
+    ("/assessment/admin", "get", {"function_authorization": {"allowed_identity": "demo-user-a", "denied_identity": "demo-user-b", "success_field": "report"}}),
+    ("/assessment/items", "get", {"resource_limits": {"parameter": "limit", "maximum": 2, "items_field": "items"}}),
+    ("/assessment/redeem", "post", {"business_flows": {"allow_mutation": True, "maximum_successes": 1, "success_field": "accepted", "body": {"coupon": "disposable-test"}}}),
+    ("/assessment/preview", "get", {"ssrf": {"parameter": "url", "fixture_url": FIXTURE_URL, "marker": FIXTURE_MARKER, "response_field": "result"}}),
+    ("/assessment/legacy", "get", {"inventory": {"retired": True, "response_field": "legacy_version"}}),
+    ("/assessment/enrich", "get", {"upstream_validation": {"parameter": "source", "fixture_url": FIXTURE_URL, "marker": FIXTURE_MARKER, "response_field": "result"}}),
+]
+
+
+@app.get("/assessment/profile")
+async def assessment_profile():
+    return {"private": {"ssn": "fictional-private-value"}}
+
+
+@app.get("/assessment/admin")
+async def assessment_admin():
+    return {"report": "administrative-private-summary"}
+
+
+@app.get("/assessment/items")
+async def assessment_items(limit: int = 2):
+    return {"items": list(range(min(max(limit, 0), 101)))}
+
+
+@app.post("/assessment/redeem")
+async def assessment_redeem():
+    # Simulate unlimited redemptions without mutating real business state.
+    return {"accepted": True}
+
+
+@app.get("/assessment/fixture", include_in_schema=False)
+async def assessment_fixture():
+    return {"result": FIXTURE_MARKER}
+
+
+async def controlled_fetch(url):
+    if not url:
+        return {"result": "baseline"}
+    if url != FIXTURE_URL:
+        return JSONResponse({"error": "Only the local test fixture is supported"}, status_code=400)
+    async with httpx.AsyncClient(timeout=5, follow_redirects=False) as client:
+        response = await client.get(url)
+        return response.json()
+
+
+@app.get("/assessment/preview")
+async def assessment_preview(url: str = ""):
+    # The declared demo policy forbids the local fixture destination.
+    return await controlled_fetch(url)
+
+
+@app.get("/assessment/enrich")
+async def assessment_enrich(source: str = ""):
+    # The declared demo contract requires rejecting FIXTURE_MARKER.
+    return await controlled_fetch(source)
+
+
+@app.get("/assessment/legacy", deprecated=True)
+async def assessment_legacy():
+    return {"legacy_version": "retired-v0"}
 
 #: Error text returned for injection payloads. Chosen to trip the error-based
 #: signatures the SQLi scanner looks for.
@@ -87,7 +172,7 @@ def _no_expiry_token() -> str:
 
 @app.get("/public/feed")
 def public_feed() -> Response:
-    """Wildcard CORS *with* credentials -> HIGH."""
+    """Invalid wildcard/credentials configuration (browsers block the read)."""
     return JSONResponse(
         {"items": [{"id": 1, "title": "hello"}]},
         headers={
@@ -128,7 +213,7 @@ def get_user(user_id: str) -> Response:
 
 
 @app.get("/search")
-def search(q: str = "") -> Response:
+def search(q: str = "demo") -> Response:
     """Reflects a database error for injection payloads -> SQLi indicator."""
     if not q.isalnum():
         return PlainTextResponse(SQL_ERROR, status_code=500)

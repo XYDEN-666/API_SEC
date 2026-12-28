@@ -277,6 +277,14 @@ function reportFor(scanId) {
     },
     summary,
     findings,
+    coverage: {
+      total: 3, completed: 1, skipped: 1, errors: 1, unknown: 0,
+      checks: [
+        { scanner: "headers", endpoint: target?.base_url ?? "", status: "completed", reason: "Sampled GET operation." },
+        { scanner: "idor_bola", endpoint: "GET /users/{id}", status: "skipped", reason: "Configure explicit access expectations." },
+        { scanner: "cors", endpoint: "GET /health", status: "error", reason: "Target request failed (fixture)." },
+      ],
+    },
   };
 }
 

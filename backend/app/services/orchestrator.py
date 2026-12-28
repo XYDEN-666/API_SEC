@@ -4,6 +4,7 @@ and persists scan/evidence records."""
 import asyncio
 import json
 import logging
+import httpx
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Iterable
@@ -13,12 +14,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Credential, Endpoint, Evidence, Finding, Scan, Target
 from app.scanners.base import BaseScanner, Finding as ScannerFinding
+from app.scanners.outcomes import errored, skipped
 from app.scanners.cors import CORSScanner
 from app.scanners.headers import HeaderScanner
 from app.scanners.http_methods import HTTPMethodScanner
 from app.scanners.idor_bola import IDORScanner
 from app.scanners.jwt_config import JWTScanner
 from app.scanners.sqli_indicators import SQLiScanner
+from app.scanners.assessment import (
+    PropertyAuthorizationScanner, ResourceLimitsScanner,
+    FunctionAuthorizationScanner, BusinessFlowScanner, SSRFScanner,
+    InventoryScanner, UpstreamValidationScanner,
+)
 from app.services.deduplication import FindingDeduplicator
 from app.services.owasp_mapping import category_for_scanner
 
@@ -31,6 +38,13 @@ _DEFAULT_SCANNER_CLASSES: tuple[type[BaseScanner], ...] = (
     IDORScanner,
     JWTScanner,
     SQLiScanner,
+    PropertyAuthorizationScanner,
+    ResourceLimitsScanner,
+    FunctionAuthorizationScanner,
+    BusinessFlowScanner,
+    SSRFScanner,
+    InventoryScanner,
+    UpstreamValidationScanner,
 )
 
 
@@ -53,6 +67,7 @@ class ScanResult:
     scan_id: int
     findings: list[ScannerFinding] = field(default_factory=list)
     errors: int = 0
+    status: str = "completed"
 
 
 class ScanOrchestrator:
@@ -127,56 +142,51 @@ class ScanOrchestrator:
 
         findings: list[ScannerFinding] = []
         scan_errors = 0
+        completed_checks = 0
         for scanner in self.scanners:
             # Provide the full credential set for multi-identity scanners.
             scanner.credentials = credentials
+            scanner.endpoints = endpoints
             # A target-level scanner inspects the API as a whole, so it runs
             # once with no endpoint instead of once per operation.
             units: list[Endpoint | None] = (
-                [None] if scanner.target_level else endpoints
+                [None] if scanner.target_level else (endpoints or [None])
             )
             for endpoint in units:
                 endpoint_url = _endpoint_url(target, endpoint)
                 try:
-                    scanner_findings = await asyncio.wait_for(
-                        scanner.scan(target, endpoint, credential),
-                        timeout=self.scanner_timeout,
-                    )
+                    if not endpoints:
+                        scanner_findings = skipped("No endpoints imported.")
+                    else:
+                        scanner_findings = await asyncio.wait_for(
+                            scanner.scan(target, endpoint, credential),
+                            timeout=self.scanner_timeout,
+                        )
                 except asyncio.TimeoutError:
                     # A scanner that exceeds its budget must not stall the
                     # scan; record the failure and move on.
-                    scan_errors += 1
                     logger.warning(
                         "Scanner %s timed out on %s",
                         scanner.name,
                         endpoint_url,
                     )
-                    session.add(
-                        Evidence(
-                            scan_id=scan.id,
-                            scanner_name=scanner.name,
-                            request_data=endpoint_url,
-                            response_data=json.dumps({"error": "timeout"}),
-                        )
-                    )
-                    continue
+                    scanner_findings = errored("Scanner timeout.")
+                except httpx.RequestError:
+                    scanner_findings = errored("Target request failed (connection, DNS, TLS or network timeout).")
                 except Exception as exc:
                     # One failing scanner must not abort the whole scan run.
-                    scan_errors += 1
                     logger.exception(
                         "Scanner %s failed on %s",
                         scanner.name,
                         endpoint_url,
                     )
-                    session.add(
-                        Evidence(
-                            scan_id=scan.id,
-                            scanner_name=scanner.name,
-                            request_data=endpoint_url,
-                            response_data=json.dumps({"error": str(exc)}),
-                        )
-                    )
-                    continue
+                    # Do not put arbitrary exception strings (possibly secrets)
+                    # into user-facing evidence.
+                    scanner_findings = errored(f"Scanner failed ({type(exc).__name__}).")
+                outcome = getattr(scanner_findings, "status", "completed")
+                reason = getattr(scanner_findings, "reason", None)
+                scan_errors += outcome == "error"
+                completed_checks += outcome == "completed"
                 # Collapse true duplicates (same scanner, same endpoint, same
                 # issue) while keeping per-endpoint findings distinct. The key
                 # includes the HTTP method, so GET /a and DELETE /a never
@@ -189,8 +199,12 @@ class ScanOrchestrator:
                     )
                 ]
                 response_data: dict[str, object] = {
-                    "findings_count": len(unique_findings)
+                    "findings_count": len(unique_findings),
+                    "status": outcome,
+                    "reason": reason,
                 }
+                if outcome == "error":
+                    response_data["error"] = reason
                 summary = getattr(scanner, "evidence_summary", None)
                 if summary:
                     response_data["summary"] = summary
@@ -232,7 +246,11 @@ class ScanOrchestrator:
                         )
                     )
 
-        scan.status = "completed" if scan_errors == 0 else "completed_with_errors"
+        scan.status = (
+            "failed" if completed_checks == 0
+            else "completed_with_errors" if scan_errors else "completed"
+        )
         scan.finished_at = datetime.now(timezone.utc)
+        final_status = scan.status
         await session.commit()
-        return ScanResult(scan_id=scan_id, findings=findings, errors=scan_errors)
+        return ScanResult(scan_id=scan_id, findings=findings, errors=scan_errors, status=final_status)

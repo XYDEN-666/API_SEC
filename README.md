@@ -9,9 +9,14 @@ viewable in the browser without a download.
 
 - OpenAPI 3.x import (JSON or YAML) — endpoints are extracted and stored per
   target.
-- Six built-in scanners: security headers, CORS, HTTP methods, JWT
+- Thirteen built-in scanners: security headers, CORS, HTTP methods, JWT
   configuration, SQL injection indicators (error-based), and IDOR/BOLA via
-  multi-identity replay. See [Scanner docs](docs/scanners/).
+  multi-identity replay; property authorization, pagination resource limits,
+  function authorization, business flows, controlled SSRF, inventory, and
+  upstream validation. All ten OWASP API categories have targeted assessment
+  support. Configure the additional checks using the
+  [assessment guide](docs/scanners/assessment.md). Missing policies are skipped;
+  category mapping does not imply exhaustive vulnerability coverage.
 - Findings persistence with deduplication, OWASP API Top 10 (2023) mapping,
   and a numeric risk score (0–10) derived from severity × confidence.
 - Reports: an in-app viewer, plus `report.html`, `report.pdf`, and
@@ -75,6 +80,11 @@ docker compose ps
    evidence, then download the same report as **HTML**, **PDF**, or **JSON**.
 
 ## Common commands
+
+Scan results now include completed, skipped, errored, and unknown check outcomes.
+An unreachable target cannot be reported as a successful clean assessment.
+BOLA requires explicit sample-object access expectations in the imported spec;
+see [scan coverage and BOLA configuration](docs/scan-coverage.md).
 
 ```bash
 docker compose up -d --build              # build and start everything

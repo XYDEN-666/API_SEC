@@ -115,7 +115,7 @@ def test_orchestrator_with_zero_scanners_returns_empty_result(
                 # The scan row must exist with status "completed".
                 scan = await session.get(Scan, result.scan_id)
                 assert scan is not None
-                assert scan.status == "completed"
+                assert scan.status == "failed"
                 assert scan.finished_at is not None
                 evidence = (
                     await session.scalars(
@@ -330,7 +330,7 @@ def test_slow_scanner_times_out(client, unique_email) -> None:
 
                 scan = await session.get(Scan, result.scan_id)
                 assert scan is not None
-                assert scan.status == "completed_with_errors"
+                assert scan.status == "failed"
 
                 evidence = (
                     await session.scalars(
@@ -401,8 +401,8 @@ def test_target_level_scanner_runs_once_per_target(
                 result = await ScanOrchestrator([HeaderScanner()]).run_scan(
                     target_obj, session
                 )
-                # Four missing headers for the host, not four per endpoint.
-                assert len(result.findings) == 4
+                # HTTP JSON only requires nosniff here, sampled once per target.
+                assert len(result.findings) == 1
                 rows = list(
                     await session.scalars(
                         select(FindingRow).where(
@@ -410,9 +410,9 @@ def test_target_level_scanner_runs_once_per_target(
                         )
                     )
                 )
-                assert len(rows) == 4
+                assert len(rows) == 1
                 assert {row.endpoint for row in rows} == {base_url}
-                assert len({row.title for row in rows}) == 4
+                assert len({row.title for row in rows}) == 1
         finally:
             await engine.dispose()
 
@@ -460,7 +460,7 @@ def test_orchestrator_runs_preexisting_queued_scan(
                     )
                 )
                 assert [row.id for row in rows] == [queued_id]
-                assert rows[0].status == "completed"
+                assert rows[0].status == "failed"
                 assert rows[0].finished_at is not None
         finally:
             await engine.dispose()

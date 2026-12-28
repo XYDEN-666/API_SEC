@@ -6,6 +6,7 @@ import re
 import httpx
 
 from app.scanners.auth import auth_headers
+from app.scanners.outcomes import ScanOutcome, response_error, sample_path
 from app.scanners.base import BaseScanner, Confidence, Finding, Severity
 from app.services.owasp_mapping import category_for_scanner
 
@@ -25,11 +26,9 @@ class HeaderScanner(BaseScanner):
     * Content-Security-Policy (must be present and non-empty)
     * X-Frame-Options (must be ``DENY`` or ``SAMEORIGIN``)
 
-    Headers are emitted by the server, not by an individual operation, so this
-    is a *target-level* scanner: it probes the target's base URL once instead
-    of once per endpoint. Without that, a single host-wide gap (say, no
-    Content-Security-Policy anywhere) would be reported once per operation --
-    32 near-identical findings for a 32-operation API.
+    Samples one GET operation per target to avoid duplicate findings. Header
+    configuration can differ by route; this sample is not exhaustive coverage.
+    HSTS is checked only over HTTPS, and CSP/framing checks only for HTML.
 
     Missing or misconfigured headers produce MEDIUM/HIGH-confidence findings
     mapped to OWASP API8 (Security Misconfiguration).
@@ -40,6 +39,8 @@ class HeaderScanner(BaseScanner):
     target_level = True
 
     async def scan(self, target, endpoint, credentials):
+        if endpoint is None:
+            endpoint = next((e for e in getattr(self, "endpoints", []) if e.method == "GET"), None)
         url = _probe_url(target, endpoint)
         try:
             async with httpx.AsyncClient(
@@ -52,17 +53,22 @@ class HeaderScanner(BaseScanner):
                 )
         except httpx.RequestError as exc:
             logger.warning("HeaderScanner could not reach %s: %s", url, exc)
-            return []
+            raise
 
+        failure = response_error(response)
+        if failure is not None:
+            return failure
         headers = response.headers
         findings: list[Finding] = []
 
         hsts = headers.get("strict-transport-security")
-        if hsts is None:
+        is_https = response.url.scheme == "https"
+        is_html = "text/html" in headers.get("content-type", "").lower()
+        if is_https and hsts is None:
             findings.append(
                 self._finding("Missing Strict-Transport-Security", url, "not present")
             )
-        else:
+        elif is_https:
             match = _HSTS_MAX_AGE.search(hsts)
             if match is None or int(match.group(1)) <= 0:
                 findings.append(
@@ -82,7 +88,7 @@ class HeaderScanner(BaseScanner):
             )
 
         csp = headers.get("content-security-policy")
-        if csp is None or not csp.strip():
+        if is_html and (csp is None or not csp.strip()):
             findings.append(
                 self._finding(
                     "Missing Content-Security-Policy",
@@ -92,16 +98,17 @@ class HeaderScanner(BaseScanner):
             )
 
         xfo = headers.get("x-frame-options")
-        if xfo is None:
+        frame_ancestors = bool(csp and re.search(r"(?:^|;)\s*frame-ancestors\s+", csp, re.I))
+        if is_html and not frame_ancestors and xfo is None:
             findings.append(
                 self._finding("Missing X-Frame-Options", url, "not present")
             )
-        elif xfo.strip().lower() not in _ALLOWED_X_FRAME_OPTIONS:
+        elif is_html and not frame_ancestors and xfo is not None and xfo.strip().lower() not in _ALLOWED_X_FRAME_OPTIONS:
             findings.append(
                 self._finding("Misconfigured X-Frame-Options", url, xfo)
             )
 
-        return findings
+        return ScanOutcome(findings, reason="Checked nosniff; HSTS applies only to HTTPS; CSP/framing checks apply only to HTML. Sampled one GET operation.")
 
     @staticmethod
     def _finding(title: str, url: str, evidence: str) -> Finding:
@@ -127,4 +134,4 @@ def _probe_url(target, endpoint) -> str:
     """
     if endpoint is None:
         return target.base_url
-    return f"{target.base_url}{endpoint.path}"
+    return f"{target.base_url}{sample_path(endpoint)}"

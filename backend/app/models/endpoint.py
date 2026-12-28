@@ -24,3 +24,4 @@ class Endpoint(Base):
     path: Mapped[str] = mapped_column(String(2048), nullable=False)
     method: Mapped[str] = mapped_column(String(10), nullable=False)
     parameters: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    assessment: Mapped[dict | None] = mapped_column(JSON, nullable=True)

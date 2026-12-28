@@ -46,7 +46,9 @@ Rules:
 * Implement ``scan()`` only. Do not reach into orchestrator internals, session
   management, or persistence from inside a scanner.
 * ``scan()`` is async, so scanners can perform real HTTP/network work.
-* Return a list of :class:`Finding` (an empty list means "no issues found").
+* Return a list of :class:`Finding`, or a list-compatible ScanOutcome for
+  skipped/inconclusive checks. Propagate transport failures; never turn them
+  into empty successful findings.
 * Use the :class:`Severity` and :class:`Confidence` enums for those fields so
   downstream engines can sort and filter consistently.
 * Use OWASP API Security Top 10 identifiers for ``owasp_category``. Prefer

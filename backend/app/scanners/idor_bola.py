@@ -1,30 +1,18 @@
-"""IDOR/BOLA scanner: multi-identity request replay + response comparison.
+"""BOLA replay against explicit per-object allow/deny identity expectations.
 
-For endpoints with an object identifier in the path (e.g. ``/users/{user_id}``),
-the scanner replays the same request once per configured identity/credential
-and compares the outcomes. Differing responses for the same object across
-identities indicate a possible access-control anomaly (IDOR / Broken Object
-Level Authorization, OWASP API1).
-
-The scanner flags an access-control anomaly when:
-* identities receive different response statuses for the same object, or
-* two identities receive the same 2xx status with overlapping values in
-  sensitive fields (e.g. a lower-privileged identity can read the same
-  private data as a higher-privileged one).
-
-The orchestrator provides the full credential set via ``scanner.credentials``;
-the single ``credentials`` argument of :meth:`scan` is used as a fallback when
-the scanner is driven directly. The scanner never touches the database — the
-orchestrator persists its ``evidence_summary`` into the evidence row.
+Configure x-apishield-access on a path parameter with an explicit example.
+A status difference alone is never a vulnerability. Denied identities must
+receive overlapping private data from the allowed baseline to raise a finding.
+Missing policy is skipped; uncomparable responses are reported as inconclusive.
 """
 
 import logging
 import re
-from itertools import combinations
 
 import httpx
 
 from app.scanners.auth import auth_headers
+from app.scanners.outcomes import ScanOutcome, skipped, errored, sample_path
 from app.scanners.base import BaseScanner, Confidence, Finding, Severity
 from app.services.owasp_mapping import category_for_scanner
 
@@ -78,112 +66,66 @@ class IDORScanner(BaseScanner):
 
     async def scan(self, target, endpoint, credentials):
         self.evidence_summary = None
-        if endpoint is None:
-            return []
-
+        if endpoint is None or endpoint.method.upper() != "GET":
+            return skipped("BOLA replay supports GET object reads only.")
         path_params = re.findall(r"\{([^}]+)\}", endpoint.path or "")
         if not path_params:
-            # No object identifier in this endpoint — nothing to replay.
-            return []
-
+            return skipped("No object identifier in the path.")
+        parameters = [p for p in (endpoint.parameters or []) if isinstance(p, dict)]
+        rules = [p["x-apishield-access"] for p in parameters if p.get("in") == "path" and p.get("name") in path_params and "x-apishield-access" in p]
+        if len(rules) != 1 or not isinstance(rules[0], dict):
+            return skipped("Configure one x-apishield-access identity expectation map on a path parameter.")
+        expectations = rules[0]
+        if not expectations or any(v not in ("allow", "deny") for v in expectations.values()):
+            return errored("Invalid BOLA expectations; values must be allow or deny.")
+        if "allow" not in expectations.values() or "deny" not in expectations.values():
+            return skipped("BOLA requires both an allowed and a denied identity for the sample object.")
+        for name in path_params:
+            parameter = next((p for p in parameters if p.get("in") == "path" and p.get("name") == name), {})
+            if "example" not in parameter:
+                return skipped("BOLA requires an explicit example for every path parameter.")
         identities = list(getattr(self, "credentials", []) or [])
         if not identities and credentials is not None:
             identities = [credentials]
-        if not identities:
-            return []
-
-        sample_path = endpoint.path
-        for name in path_params:
-            sample_path = sample_path.replace("{" + name + "}", "1")
-        url = f"{target.base_url}{sample_path}"
-
-        outcomes: list[dict] = []
+        by_name = {i.identity_name: i for i in identities}
+        if any(name not in by_name for name in expectations):
+            return skipped("A configured BOLA identity has no stored credential.")
+        url = f"{target.base_url}{sample_path(endpoint)}"
+        outcomes = []
         async with httpx.AsyncClient(timeout=10.0) as client:
-            for identity in identities:
-                try:
-                    response = await client.get(
-                        url, headers=auth_headers(identity)
-                    )
-                    outcomes.append(
-                        {
-                            "name": identity.identity_name,
-                            "status": response.status_code,
-                            "body": _parse_json(response),
-                        }
-                    )
-                except httpx.RequestError as exc:
-                    logger.warning(
-                        "IDORScanner replay failed for %s on %s: %s",
-                        identity.identity_name,
-                        url,
-                        exc,
-                    )
-                    outcomes.append(
-                        {
-                            "name": identity.identity_name,
-                            "status": "error",
-                            "body": None,
-                        }
-                    )
+            for name, expected in expectations.items():
+                response = await client.get(url, headers=auth_headers(by_name[name]))
+                outcomes.append({"name": name, "expected": expected, "status": response.status_code, "body": _parse_json(response)})
+        self.evidence_summary = "; ".join(f"{o['name']} -> {o['status']} (expected {o['expected']})" for o in outcomes)
+        allowed = [o for o in outcomes if o["expected"] == "allow"]
+        if any(not 200 <= o["status"] < 300 or not isinstance(o["body"], dict) or not o["body"] for o in allowed):
+            return errored("Allowed identity did not return a successful JSON object; validate credentials and sample ownership.")
+        findings = []
+        incomplete = False
+        for outcome in outcomes:
+            if outcome["expected"] != "deny":
+                continue
+            if outcome["status"] in (401, 403, 404):
+                continue
+            if not 200 <= outcome["status"] < 300 or not isinstance(outcome["body"], dict):
+                incomplete = True
+                continue
+            overlaps = sorted({field for baseline in allowed for field in _sensitive_overlap(baseline["body"], outcome["body"], self.sensitive_fields, self.ignore_fields)})
+            if not overlaps:
+                incomplete = True
+                continue
+            findings.append(Finding(
+                title="Access-control anomaly detected (IDOR/BOLA)",
+                description=f"Identity {outcome['name']} was explicitly expected to be denied access to the sample object, but received overlapping private data. Validate the supplied access policy before remediation.",
+                severity=Severity.MEDIUM,
+                evidence=f"{self.evidence_summary}; overlapping sensitive fields: {', '.join(overlaps)}; object: {url}",
+                owasp_category=_OWASP_CATEGORY,
+                confidence=Confidence.HIGH,
+            ))
+        if incomplete:
+            return errored("Denied identity response was inconclusive (unexpected status or no comparable private object).", findings)
+        return ScanOutcome(findings, reason="Compared explicit allow/deny expectations for the supplied sample object.")
 
-        self.evidence_summary = "; ".join(
-            f"{outcome['name']} -> {outcome['status']}"
-            for outcome in outcomes
-        )
-
-        findings: list[Finding] = []
-        statuses = {outcome["status"] for outcome in outcomes}
-        if len(statuses) > 1:
-            findings.append(
-                Finding(
-                    title="Access-control anomaly detected (IDOR/BOLA)",
-                    description=(
-                        f"Requesting the same object ({url}) produced different "
-                        "responses across identities, which can indicate a broken "
-                        "object-level authorization (OWASP API1)."
-                    ),
-                    severity=Severity.MEDIUM,
-                    evidence=self.evidence_summary,
-                    owasp_category=_OWASP_CATEGORY,
-                    confidence=Confidence.MEDIUM,
-                )
-            )
-
-        for first, second in combinations(outcomes, 2):
-            if (
-                isinstance(first["status"], int)
-                and first["status"] == second["status"]
-                and 200 <= first["status"] < 300
-                and isinstance(first["body"], dict)
-                and isinstance(second["body"], dict)
-            ):
-                overlap = _sensitive_overlap(
-                    first["body"],
-                    second["body"],
-                    self.sensitive_fields,
-                    self.ignore_fields,
-                )
-                if overlap:
-                    findings.append(
-                        Finding(
-                            title="Access-control anomaly detected (IDOR/BOLA)",
-                            description=(
-                                f"Identities {first['name']} and {second['name']} "
-                                f"both received status {first['status']} for the "
-                                f"same object ({url}) with overlapping sensitive "
-                                f"field(s): {', '.join(overlap)}. This can indicate "
-                                "broken object-level authorization (OWASP API1)."
-                            ),
-                            severity=Severity.MEDIUM,
-                            evidence=(
-                                f"status {first['status']} match; overlapping "
-                                f"sensitive field(s): {', '.join(overlap)}"
-                            ),
-                            owasp_category=_OWASP_CATEGORY,
-                            confidence=Confidence.HIGH,
-                        )
-                    )
-        return findings
 
 
 def _parse_json(response: httpx.Response) -> object:

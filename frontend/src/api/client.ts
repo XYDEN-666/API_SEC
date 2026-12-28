@@ -57,6 +57,7 @@ export interface Endpoint {
   path: string;
   method: string;
   parameters: EndpointParameter[] | null;
+  assessment?: Record<string, unknown> | null;
 }
 
 export interface Credential {
@@ -142,6 +143,14 @@ export interface ReportData {
   metadata: ReportMetadata;
   summary: ReportSummary;
   findings: ReportFinding[];
+  coverage?: {
+    total: number;
+    completed: number;
+    skipped: number;
+    errors: number;
+    unknown: number;
+    checks: { scanner: string; endpoint: string; status: string; reason: string | null }[];
+  };
 }
 
 export interface TopFinding {

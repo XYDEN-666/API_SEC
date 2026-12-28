@@ -3,8 +3,8 @@ import Icon from "./Icon";
 
 const HIGHLIGHTS = [
   {
-    title: "Six built-in scanners",
-    text: "Security headers, CORS, HTTP methods, JWT configuration, SQLi indicators and IDOR/BOLA multi-identity replay.",
+    title: "13 built-in scanners",
+    text: "Targeted checks span all 10 OWASP API Security categories. Seven scanners use policies imported with your OpenAPI document.",
   },
   {
     title: "OWASP API Top 10 (2023) mapping",

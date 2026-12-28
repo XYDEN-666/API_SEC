@@ -187,7 +187,7 @@ def test_list_target_scans_newest_first(client) -> None:
     assert [item["id"] for item in body] == [second, first]
     for item in body:
         assert item["target_id"] == target_id
-        assert item["status"] == "completed"
+        assert item["status"] == "failed"  # No scanners ran in this fixture.
         assert item["started_at"]
         assert item["finished_at"]
 

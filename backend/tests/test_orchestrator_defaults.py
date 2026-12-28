@@ -101,7 +101,7 @@ def test_default_scanners_all_report_findings(
                 titles = {finding.title for finding in result.findings}
                 # Headers scanner.
                 assert any(
-                    "Strict-Transport-Security" in title
+                    "X-Content-Type-Options" in title
                     or "X-Content-Type-Options" in title
                     or "Content-Security-Policy" in title
                     or "X-Frame-Options" in title
@@ -170,7 +170,7 @@ def test_jwt_finding_alongside_week6_findings(
                 assert "JWT missing exp claim" in titles
                 # Week 6 scanner findings.
                 assert any(
-                    "Strict-Transport-Security" in title
+                    "X-Content-Type-Options" in title
                     or "Content-Security-Policy" in title
                     for title in titles
                 )
@@ -227,7 +227,7 @@ def test_full_scan_finds_all_four_categories(
 
                 # All four categories must produce findings in this run.
                 headers_found = any(
-                    "Strict-Transport-Security" in title
+                    "X-Content-Type-Options" in title
                     or "X-Content-Type-Options" in title
                     or "Content-Security-Policy" in title
                     or "X-Frame-Options" in title
@@ -289,6 +289,8 @@ def test_full_scan_finds_error_based_sqli(
                             "in": "path",
                             "required": True,
                             "schema": {"type": "string"},
+                            "example": "1",
+                            "x-apishield-access": {"admin": "allow", "intruder": "deny"},
                         }
                     ],
                     "responses": {"200": {"description": "ok"}},
@@ -370,6 +372,8 @@ def test_full_scan_finds_idor_alongside_other_scanners(
                             "in": "path",
                             "required": True,
                             "schema": {"type": "string"},
+                            "example": "1",
+                            "x-apishield-access": {"admin": "allow", "intruder": "deny"},
                         }
                     ],
                     "responses": {"200": {"description": "ok"}},
@@ -422,7 +426,7 @@ def test_full_scan_finds_idor_alongside_other_scanners(
                 # Other scanners' output is present too (this fixture returns
                 # no security headers, so headers finds them).
                 assert any(
-                    "Strict-Transport-Security" in title
+                    "X-Content-Type-Options" in title
                     or "X-Frame-Options" in title
                     for title in titles
                 ), f"headers findings missing: {titles}"

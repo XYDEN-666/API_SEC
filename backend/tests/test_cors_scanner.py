@@ -31,7 +31,7 @@ def test_wildcard_with_credentials_produces_finding(
     finding = next(
         f for f in findings if "Wildcard" in f.title and "credentials" in f.title
     )
-    assert finding.severity.value == "high"
+    assert finding.severity.value == "low"
     assert finding.owasp_category == "api8:2023"
 
 
@@ -52,13 +52,11 @@ def test_no_cors_headers_produce_no_findings(http_target_factory) -> None:
     assert _scan(CORSScanner(), base_url) == []
 
 
-def test_wildcard_without_credentials_is_medium(http_target_factory) -> None:
+def test_public_wildcard_without_credentials_is_not_a_vulnerability(http_target_factory) -> None:
     base_url = http_target_factory({"Access-Control-Allow-Origin": "*"})
 
     findings = _scan(CORSScanner(), base_url)
-    assert len(findings) == 1
-    assert findings[0].title == "Wildcard CORS origin"
-    assert findings[0].severity.value == "medium"
+    assert findings == []
 
 
 def test_attacker_origin_with_credentials_is_high(http_target_factory) -> None:

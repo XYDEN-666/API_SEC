@@ -14,6 +14,7 @@ from urllib.parse import quote
 import httpx
 
 from app.scanners.auth import auth_headers
+from app.scanners.outcomes import errored, skipped
 from app.scanners.base import BaseScanner, Confidence, Finding, Severity
 from app.services.owasp_mapping import category_for_scanner
 
@@ -63,7 +64,12 @@ class SQLiScanner(BaseScanner):
 
     async def scan(self, target, endpoint, credentials):
         if endpoint is None:
-            return []
+            return skipped("No endpoint.")
+        if endpoint.method.upper() != "GET":
+            return skipped("SQLi indicator probes currently support GET operations only.")
+        urls = _injection_urls(target, endpoint)
+        if not urls:
+            return skipped("No supported path or query parameters.")
 
         # One finding per (endpoint, matched signature), regardless of how
         # many payloads triggered it, so path and query injection behave the
@@ -80,7 +86,9 @@ class SQLiScanner(BaseScanner):
                     response = await client.get(url, headers=headers)
                 except httpx.RequestError as exc:
                     logger.debug("SQLi probe failed for %s: %s", url, exc)
-                    return url, None
+                    raise
+            if response.status_code in (401, 403, 404, 429):
+                return url, "__unassessed__"
             body = response.text.lower()
             return url, next(
                 (sig for sig in _DB_ERROR_SIGNATURES if sig in body), None
@@ -89,10 +97,18 @@ class SQLiScanner(BaseScanner):
         matched_by_key: dict[tuple[str, str], list[str]] = {}
         async with httpx.AsyncClient(timeout=10.0) as client:
             results = await asyncio.gather(
-                *(probe(client, url) for url in _injection_urls(target, endpoint))
+                *(probe(client, url) for url in urls), return_exceptions=True
             )
 
-        for url, matched in results:
+        failed_probes = 0
+        for result in results:
+            if isinstance(result, Exception):
+                failed_probes += 1
+                continue
+            url, matched = result
+            if matched == "__unassessed__":
+                failed_probes += 1
+                continue
             if matched is None:
                 continue
             matched_by_key.setdefault((endpoint_key, matched), []).append(url)
@@ -110,6 +126,8 @@ class SQLiScanner(BaseScanner):
                     f"{urls_text}",
                 )
             )
+        if failed_probes:
+            return errored(f"{failed_probes} of {len(urls)} SQLi probes failed or were blocked; coverage is incomplete.", findings)
         return findings
 
 

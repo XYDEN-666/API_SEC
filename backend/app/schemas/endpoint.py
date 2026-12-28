@@ -11,3 +11,4 @@ class EndpointResponse(BaseModel):
     path: str
     method: str
     parameters: list | None
+    assessment: dict | None = None

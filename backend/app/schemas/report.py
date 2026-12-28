@@ -60,9 +60,28 @@ class ReportMetadata(BaseModel):
     generated_at: datetime
 
 
+class ReportCheck(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    scanner: str
+    endpoint: str
+    status: str
+    reason: str | None
+
+
+class ReportCoverage(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    total: int
+    completed: int
+    skipped: int
+    errors: int
+    unknown: int
+    checks: list[ReportCheck]
+
+
 class ReportResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     metadata: ReportMetadata
     summary: ReportSummary
     findings: list[ReportFinding]
+    coverage: ReportCoverage

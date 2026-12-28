@@ -175,8 +175,8 @@ def test_findings_api_real_headers_scan_scored_and_categorized(
     assert response.status_code == 200
     body = response.json()
 
-    # 4 missing security headers, reported once for the host.
-    assert len(body) == 4
+    # HTTP JSON has one applicable missing header, sampled once for the host.
+    assert len(body) == 1
     assert {item["endpoint"] for item in body} == {base_url}
     for item in body:
         assert item["severity"] == "medium"

@@ -58,7 +58,7 @@ def run_scan(scan_id: int, target_id: int) -> dict:
                         "reason": str(exc),
                     }
                 return {
-                    "status": "completed",
+                    "status": result.status,
                     "target_id": target_id,
                     "scan_db_id": result.scan_id,
                     "findings": len(result.findings),

@@ -1,33 +1,10 @@
-# CORSScanner — Cross-Origin Resource Sharing
+# CORS scanner
 
-**Code**: `backend/app/scanners/cors.py`
+- Public wildcard origin without credentials: no finding.
+- Wildcard plus credentials: low-severity invalid configuration. Browsers block
+  credentialed wildcard reads; this is not proof of private-data disclosure.
+- Untrusted reflected origin with credentials: high severity.
+- Null origin with credentials: medium severity.
 
-**OWASP mapping**: `api8:2023` — Security Misconfiguration
-
-**Source of truth**: `backend/app/services/owasp_mapping.py`
-
-## What it checks
-
-Sends a request with `Origin: https://evil.example` (plus an `OPTIONS`
-preflight) and inspects the `Access-Control-Allow-*` response headers:
-
-| Configuration | Severity |
-| --- | --- |
-| `Access-Control-Allow-Origin: *` + `Access-Control-Allow-Credentials: true` | high |
-| `Access-Control-Allow-Origin: *` alone | medium |
-| `Access-Control-Allow-Origin: null` | medium |
-| Reflected attacker origin + credentials allowed | high |
-
-Properly restricted configurations (specific allowed origins, no credentials
-with wildcards) produce no findings. The scanner deduplicates identical
-evidence between the simple request and the preflight.
-
-## Findings
-
-- Confidence: `high`
-- Example title: `Wildcard CORS origin combined with credentials`
-
-## OWASP rationale
-
-Overly permissive CORS is a server misconfiguration, mapped to
-**API8:2023 Security Misconfiguration**.
+Tests the operation and preflight with an untrusted origin. Failed baselines and
+network errors appear in coverage. See [coverage](../scan-coverage.md).

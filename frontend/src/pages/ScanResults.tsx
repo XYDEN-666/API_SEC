@@ -329,6 +329,31 @@ export default function ScanResults() {
 
       {data !== null && (
         <>
+          <Card title="Scan coverage" subtitle="Outcomes count scanner-operation checks, not individual HTTP requests.">
+            <InfoAlert tone="warning" title="Interpret results with coverage">
+              Zero findings does not prove the API is secure. Skipped, errored, and unknown checks were not successfully assessed.
+              Header checks sample one GET operation; BOLA covers only the configured sample object and identities.
+            </InfoAlert>
+            {!isScanActive(data.metadata.status) && (data.metadata.status === "failed" || !data.coverage?.completed) && (
+              <InfoAlert tone="warning" title="Assessment incomplete">
+                No clean assessment can be claimed. Review the errors and missing prerequisites below.
+              </InfoAlert>
+            )}
+            {data.coverage ? (
+              <>
+                <p>{data.coverage.completed} completed / {data.coverage.total} checks; {data.coverage.skipped} skipped; {data.coverage.errors} errors; {data.coverage.unknown} unknown.</p>
+                <details>
+                  <summary>View check outcomes and reasons</summary>
+                  <div className="table-wrap"><table className="table">
+                    <thead><tr><th>Scanner / operation</th><th>Outcome</th><th>Detail</th></tr></thead>
+                    <tbody>{data.coverage.checks.map((check, index) => (
+                      <tr key={index}><td>{check.scanner}<div className="mono small break-all">{check.endpoint}</div></td><td>{check.status}</td><td>{check.reason ?? "Check completed."}</td></tr>
+                    ))}</tbody>
+                  </table></div>
+                </details>
+              </>
+            ) : <p>Coverage was not recorded for this scan. Run a new assessment.</p>}
+          </Card>
           <Card
             title="Summary"
             subtitle={pluralize(summary.total, "finding")}
@@ -399,9 +424,9 @@ export default function ScanResults() {
           >
             {findings.length === 0 ? (
               <EmptyState
-                icon="shield-check"
+                icon="activity"
                 title="No findings for this scan"
-                text="Every scanner ran without flagging an issue on the imported endpoints. Re-run after changing the target's configuration."
+                text="No findings were recorded. Check coverage, skipped checks, and errors before interpreting this result."
               />
             ) : (
               <>

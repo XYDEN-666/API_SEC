@@ -592,7 +592,7 @@ export default function TargetDetail() {
         <div className="grid grid--2">
           <Card
             title="Add an identity"
-            subtitle="Secrets are encrypted at rest and only ever returned masked."
+            subtitle="Secrets are encrypted at rest and only ever returned masked. For BOLA, add x-apishield-access allow/deny expectations and explicit path examples to the imported OpenAPI parameters; identity names must match. Without these, BOLA is skipped."
           >
             <form className="form" onSubmit={handleCredentialSubmit} noValidate>
               <Field label="Identity name" hint="e.g. tenant-a / low-privilege user">
@@ -730,7 +730,7 @@ export default function TargetDetail() {
             <EmptyState
               icon="activity"
               title="No scans yet"
-              text="Import an OpenAPI document, then run a scan. Six scanners run per endpoint and results are deduplicated."
+              text="Import an OpenAPI document, then run a scan. Include operation-level policies to enable the additional checks. Results show which checks ran and which were skipped."
               action={
                 <Button
                   variant="primary"
@@ -816,9 +816,24 @@ export default function TargetDetail() {
           <dd>{endpointList.length}</dd>
           <dt>Scanners</dt>
           <dd>
-            headers, cors, http_methods, jwt, sqli_indicators, idor_bola
+            13 scanners: headers, CORS, HTTP methods, JWT, SQLi indicators,
+            object authorization, property authorization, resource limits,
+            function authorization, business flows, SSRF, inventory, and upstream validation.
+          </dd>
+          <dt>Assessment configuration</dt>
+          <dd>
+            {endpointList.filter((endpoint) => Object.keys(endpoint.assessment ?? {}).length > 0).length}
+            {" "}operations have imported assessment policies. Configure operation-level
+            x-apishield policies in your OpenAPI document for the additional checks.
+            Missing prerequisites are reported as skipped, not passed.
           </dd>
         </dl>
+        {endpointList.some((endpoint) => Boolean(endpoint.assessment?.business_flows)) && (
+          <InfoAlert tone="warning" title="Business-flow test requests">
+            Policies with allow_mutation enabled can send up to five POST requests
+            per configured operation. Use disposable test data and reset it before each scan.
+          </InfoAlert>
+        )}
         {endpointList.length === 0 && (
           <InfoAlert tone="warning" title="Nothing to scan">
             Import an OpenAPI document first so the scanners have endpoints to

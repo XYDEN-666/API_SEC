@@ -21,6 +21,7 @@ import httpx
 import jwt
 
 from app.scanners.auth import auth_headers
+from app.scanners.outcomes import skipped, response_error, sample_path
 from app.scanners.base import BaseScanner, Confidence, Finding, Severity
 from app.services.owasp_mapping import category_for_scanner
 
@@ -50,7 +51,7 @@ class JWTScanner(BaseScanner):
     description = "Inspects JWTs returned by the target for configuration weaknesses."
 
     async def scan(self, target, endpoint, credentials):
-        url = f"{target.base_url}{endpoint.path}"
+        url = f"{target.base_url}{sample_path(endpoint)}"
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
                 response = await client.request(
@@ -58,9 +59,14 @@ class JWTScanner(BaseScanner):
                 )
         except httpx.RequestError as exc:
             logger.warning("JWTScanner could not reach %s: %s", url, exc)
-            return []
+            raise
 
+        failure = response_error(response)
+        if failure is not None:
+            return failure
         tokens = set(_JWT_RE.findall(response.text))
+        if not tokens:
+            return skipped("No JWT returned by this operation.")
         findings: list[Finding] = []
         seen_tokens: set[str] = set()
         for token in tokens:
@@ -108,7 +114,7 @@ def _analyze_token(token: str, url: str) -> list[Finding]:
     except (ValueError, binascii.Error, json.JSONDecodeError, UnicodeDecodeError):
         return findings
 
-    evidence = f"{token[:40]}..."
+    evidence = "JWT configuration inspected; token redacted"
     alg = header.get("alg")
     if alg is None or str(alg).lower() == "none":
         findings.append(
