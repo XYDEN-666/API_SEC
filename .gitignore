@@ -76,3 +76,8 @@ Thumbs.db
 *.db
 *.sqlite
 *.sqlite3
+
+# Local reports & presentations
+APIShield_Mini_Project_Report_Expanded.docx
+APIShield_Mini_Project_Report_Final.pdf
+APIShield_Panel_Presentation.pptx
